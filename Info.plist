@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh_CN</string>
+    <key>CFBundleExecutable</key>
+    <string>AITimer</string>
+    <key>CFBundleIdentifier</key>
+    <string>local.modin.ai-usage-timer</string>
+    <key>CFBundleDisplayName</key>
+    <string>AI 使用计时器</string>
+    <key>CFBundleName</key>
+    <string>AI 使用计时器</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.3</string>
+    <key>CFBundleVersion</key>
+    <string>4</string>
+    <key>CFBundleIconFile</key>
+    <string>TimerIcon</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>读取前台浏览器当前标签页的网址以识别是否正在使用 3080 或 3081 端口。计时器只保存使用时长。</string>
+</dict>
+</plist>
