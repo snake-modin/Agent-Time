@@ -12,13 +12,14 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSWindowDelegate 
     private let tracker = ActivityTracker()
     private let state = PanelState()
     private var panel: TimerWindow!
-    private var monitoringWindow: NSWindow?
+    private var settingsWindow: NSWindow?
     private var statusItem: NSStatusItem!
     private var compactVisibilityItem: NSMenuItem!
     private var pinItem: NSMenuItem!
     private var compactDisplayEnabled = true
     private var compactSizeObservation: AnyCancellable?
     private var trackingObservation: AnyCancellable?
+    private var themeObservation: AnyCancellable?
     private let detailsSize = TimerPanelView.detailsSize
     private let compactIdleAlpha: CGFloat = 0.70
     private let positionKey = "panelTopRight"
@@ -33,6 +34,13 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSWindowDelegate 
             .map(\.isTracking)
             .removeDuplicates()
             .sink { [weak self] isTracking in self?.updatePanelVisibility(isTracking: isTracking) }
+        themeObservation = state.$theme.removeDuplicates().sink { [weak self] theme in
+            guard let self else { return }
+            let appearance = theme.appearance
+            self.panel.appearance = appearance
+            self.settingsWindow?.appearance = appearance
+            self.panel.invalidateShadow()
+        }
         tracker.start()
     }
 
@@ -80,13 +88,13 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSWindowDelegate 
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.title = "AI 使用计时器"
         panel.level = state.pinned ? .floating : .normal
-        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.appearance = state.theme.appearance
         let view = NSHostingView(rootView: TimerPanelView(
             tracker: tracker, state: state,
             toggleDetails: { [weak self] in self?.toggleDetails() },
             togglePin: { [weak self] in self?.togglePin() },
             openAutomationSettings: { [weak self] in self?.openAutomationSettings() },
-            openMonitoringSettings: { [weak self] in self?.openMonitoringSettings() },
+            openSettings: { [weak self] in self?.openSettings() },
             onCompactHover: { [weak self] hovered in self?.updatePanelOpacity(hovered: hovered, animated: true) }
         ))
         view.sizingOptions = []
@@ -117,7 +125,7 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSWindowDelegate 
             NSMenuItem(title: "查看每日明细", action: #selector(showDetails), keyEquivalent: ""),
             pinItem!,
             .separator(),
-            NSMenuItem(title: "监测设置…", action: #selector(openMonitoringSettings), keyEquivalent: ""),
+            NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ""),
             NSMenuItem(title: "浏览器自动化设置", action: #selector(openAutomationSettings), keyEquivalent: ""),
             .separator(),
             NSMenuItem(title: "退出 AI 使用计时器", action: #selector(quit), keyEquivalent: "q")
@@ -185,25 +193,25 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSWindowDelegate 
         }
     }
 
-    @objc private func openMonitoringSettings() {
-        if monitoringWindow == nil {
+    @objc private func openSettings() {
+        if settingsWindow == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 460, height: 390),
+                contentRect: NSRect(x: 0, y: 0, width: 460, height: 540),
                 styleMask: [.titled, .closable], backing: .buffered, defer: false
             )
-            window.title = "监测设置"
+            window.title = "计时器设置"
             window.isReleasedWhenClosed = false
-            window.appearance = NSAppearance(named: .darkAqua)
-            window.contentView = NSHostingView(rootView: MonitoringSettingsView(tracker: tracker))
+            window.appearance = state.theme.appearance
+            window.contentView = NSHostingView(rootView: TimerSettingsView(tracker: tracker, state: state))
             window.center()
-            monitoringWindow = window
+            settingsWindow = window
         }
         if #available(macOS 14, *) {
             NSApp.activate()
         } else {
             NSApp.activate(ignoringOtherApps: true)
         }
-        monitoringWindow?.makeKeyAndOrderFront(nil)
+        settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func quit() {

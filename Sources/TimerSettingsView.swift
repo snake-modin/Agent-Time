@@ -4,15 +4,21 @@ import UniformTypeIdentifiers
 
 // The SwiftUI property wrapper also builds with the standalone Command Line Tools.
 private typealias SettingsState<Value> = State<Value>
-private let settingsAccent = Color(red: 0.49, green: 0.90, blue: 0.79)
 
-struct MonitoringSettingsView: View {
+struct TimerSettingsView: View {
     @ObservedObject var tracker: ActivityTracker
+    @ObservedObject var state: PanelState
     @SettingsState private var portInput = ""
     @SettingsState private var feedback: String?
 
+    private var palette: TimerPalette { state.theme.palette }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            themePicker
+
+            Divider()
+
             HStack(spacing: 8) {
                 Button(action: chooseApplication) {
                     Label("添加应用…", systemImage: "plus")
@@ -26,12 +32,12 @@ struct MonitoringSettingsView: View {
                 Button("添加端口", action: addPort)
                     .disabled(portInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .buttonStyle(SettingsButtonStyle())
+            .buttonStyle(SettingsButtonStyle(accent: palette.accent))
 
             if let feedback {
                 Text(feedback)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.muted)
                     .accessibilityAddTraits(.updatesFrequently)
             }
 
@@ -55,20 +61,71 @@ struct MonitoringSettingsView: View {
                         }
                         .padding(.horizontal, 9)
                         .frame(height: 31)
-                        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 6))
+                        .background(palette.overlay.opacity(0.045), in: RoundedRectangle(cornerRadius: 6))
                     }
                 }
             }
 
             Text("端口按 Chrome、Edge、Safari 或 Brave 的前台标签页识别。")
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.muted)
         }
         .padding(16)
-        .frame(minWidth: 410, minHeight: 310)
-        .background(Color(red: 0.09, green: 0.11, blue: 0.15))
-        .tint(settingsAccent)
-        .preferredColorScheme(.dark)
+        .frame(minWidth: 410, minHeight: 410)
+        .background(palette.settingsBackground)
+        .foregroundStyle(palette.text)
+        .tint(palette.accent)
+        .preferredColorScheme(state.theme.colorScheme)
+    }
+
+    private var themePicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("主题")
+                .font(.system(size: 13, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(TimerTheme.allCases) { theme in
+                    themeCard(theme)
+                }
+            }
+        }
+    }
+
+    private func themeCard(_ theme: TimerTheme) -> some View {
+        let selected = state.theme == theme
+        return Button {
+            state.theme = theme
+        } label: {
+            VStack(spacing: 6) {
+                TimerReadout(duration: "12:34", theme: theme, size: CGSize(width: 76, height: 27), fontSize: 16)
+                    .accessibilityHidden(true)
+                Text(theme.name)
+                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(selected ? palette.accent.opacity(0.13) : palette.overlay.opacity(0.055),
+                        in: RoundedRectangle(cornerRadius: 9))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9)
+                    .strokeBorder(selected ? palette.accent.opacity(0.70) : palette.overlay.opacity(0.12),
+                                  lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .overlay(alignment: .topTrailing) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(6)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func chooseApplication() {
@@ -122,14 +179,15 @@ struct MonitoringSettingsView: View {
 
 private struct SettingsButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    let accent: Color
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .semibold))
             .padding(.horizontal, 10)
             .frame(height: 29)
-            .foregroundStyle(settingsAccent)
-            .background(settingsAccent.opacity(configuration.isPressed ? 0.22 : 0.12),
+            .foregroundStyle(accent)
+            .background(accent.opacity(configuration.isPressed ? 0.22 : 0.12),
                         in: RoundedRectangle(cornerRadius: 7))
             .opacity(isEnabled ? 1 : 0.45)
     }

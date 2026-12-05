@@ -7,21 +7,16 @@ final class PanelState: ObservableObject {
     @Published var selectedDayKey: String?
     @Published var showsDates = false
     @Published var pinned: Bool
-
-    init() {
-        pinned = UserDefaults.standard.object(forKey: "pinned") as? Bool ?? true
+    @Published var theme: TimerTheme {
+        didSet { preferences.set(theme.rawValue, forKey: "timerTheme") }
     }
-}
+    private let preferences: UserDefaults
 
-private extension Color {
-    static let panelTop = Color(red: 0.115, green: 0.139, blue: 0.182)
-    static let panelBottom = Color(red: 0.070, green: 0.086, blue: 0.118)
-    static let panelText = Color(red: 0.93, green: 0.955, blue: 0.988)
-    static let panelMuted = Color(red: 0.64, green: 0.69, blue: 0.77)
-    static let mint = Color(red: 0.49, green: 0.90, blue: 0.79)
-    static let panelLine = Color.white.opacity(0.095)
-    static let readoutCyan = Color(red: 0.65, green: 1, blue: 0.95)
-    static let readoutViolet = Color(red: 0.87, green: 0.71, blue: 1)
+    init(preferences: UserDefaults = .standard) {
+        self.preferences = preferences
+        pinned = preferences.object(forKey: "pinned") as? Bool ?? true
+        theme = preferences.string(forKey: "timerTheme").flatMap(TimerTheme.init(rawValue:)) ?? .cyberpunk
+    }
 }
 
 extension UsageSource {
@@ -37,9 +32,9 @@ extension UsageSource {
 }
 
 private extension UsageSource {
-    var tint: Color {
+    var cyberpunkTint: Color {
         switch self {
-        case .codex: return .mint
+        case .codex: return TimerPalette.cyberpunk.accent
         case .vscode: return Color(red: 0.50, green: 0.74, blue: 1)
         case .antigravity: return Color(red: 0.78, green: 0.68, blue: 1)
         case .port(3080): return Color(red: 1, green: 0.77, blue: 0.50)
@@ -62,10 +57,11 @@ struct TimerPanelView: View {
     let toggleDetails: () -> Void
     let togglePin: () -> Void
     let openAutomationSettings: () -> Void
-    let openMonitoringSettings: () -> Void
+    let openSettings: () -> Void
     let onCompactHover: (Bool) -> Void
 
     private var calendar: Calendar { UsageDay.calendar }
+    private var palette: TimerPalette { state.theme.palette }
 
     private var selectedDay: UsageDay {
         state.selectedDayKey.flatMap { UsageDay(key: $0, calendar: calendar) } ?? tracker.today
@@ -81,60 +77,35 @@ struct TimerPanelView: View {
                 details
                     .background {
                         RoundedRectangle(cornerRadius: 20).fill(
-                            LinearGradient(colors: [.panelTop, .panelBottom],
+                            LinearGradient(colors: [palette.panelTop, palette.panelBottom],
                                            startPoint: .topLeading, endPoint: .bottomTrailing)
                         )
                     }
                     .overlay {
                         RoundedRectangle(cornerRadius: 20)
-                            .strokeBorder(.white.opacity(0.13), lineWidth: 1)
+                            .strokeBorder(palette.overlay.opacity(0.13), lineWidth: 1)
                             .allowsHitTesting(false)
                     }
             } else {
                 compact
             }
         }
-        .foregroundStyle(Color.panelText)
-        .preferredColorScheme(.dark)
+        .foregroundStyle(palette.text)
+        .preferredColorScheme(state.theme.colorScheme)
     }
 
     private var compact: some View {
         let seconds = tracker.history.total(on: tracker.today)
         let duration = formattedDuration(seconds)
-        let size = Self.compactSize(for: seconds)
-        return HStack(spacing: 0) {
-            Text(duration.dropLast(2))
-                .foregroundStyle(Color.readoutCyan)
-                .shadow(color: .readoutCyan.opacity(0.45), radius: 5)
-            Text(duration.suffix(2))
-                .foregroundStyle(Color.readoutViolet)
-                .shadow(color: .readoutViolet.opacity(0.48), radius: 5)
-        }
-        .font(.system(size: 23, weight: .semibold, design: .monospaced))
-        .tracking(-0.7)
-        .padding(.bottom, 1)
-        .frame(width: size.width, height: size.height)
-        .background {
-            CutCornerShape().fill(LinearGradient(
-                colors: [Color(red: 0.037, green: 0.094, blue: 0.11), Color(red: 0.08, green: 0.045, blue: 0.13)],
-                startPoint: .leading, endPoint: .trailing
-            ))
-        }
-        .overlay {
-            CutCornerShape()
-                .stroke(LinearGradient(colors: [.readoutCyan.opacity(0.62), .readoutViolet.opacity(0.65)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
-                .padding(0.5)
-                .allowsHitTesting(false)
-        }
-        .overlay {
-            WindowDragArea(onClick: toggleDetails, onHover: onCompactHover)
-                .accessibilityHidden(true)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("今日累计 \(duration)，查看每日明细")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { toggleDetails() }
+        return TimerReadout(duration: duration, theme: state.theme, size: Self.compactSize(for: seconds), fontSize: 23)
+            .overlay {
+                WindowDragArea(onClick: toggleDetails, onHover: onCompactHover)
+                    .accessibilityHidden(true)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("今日累计 \(duration)，查看每日明细")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { toggleDetails() }
     }
 
     private var details: some View {
@@ -150,9 +121,9 @@ struct TimerPanelView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 25)
                     .accessibilityHidden(true)
-                iconButton("gearshape", label: "监测设置", action: openMonitoringSettings)
+                iconButton("gearshape", label: "设置", action: openSettings)
                 iconButton(state.pinned ? "pin.fill" : "pin", label: state.pinned ? "取消置顶" : "置顶",
-                           tint: state.pinned ? .mint : .panelMuted, action: togglePin)
+                           tint: state.pinned ? palette.accent : palette.muted, action: togglePin)
                 iconButton("chevron.up", label: "收起", action: toggleDetails)
             }
             .padding(.bottom, 14)
@@ -185,7 +156,7 @@ struct TimerPanelView: View {
                 .accessibilityLabel("累计 \(formattedDuration(tracker.history.total(on: selectedDay)))")
                 .padding(.bottom, 12)
 
-            Rectangle().fill(Color.panelLine).frame(height: 1)
+            Rectangle().fill(palette.overlay.opacity(0.095)).frame(height: 1)
                 .padding(.bottom, 7)
 
             ScrollView {
@@ -207,16 +178,16 @@ struct TimerPanelView: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "calendar")
-                    .foregroundStyle(Color.mint)
+                    .foregroundStyle(palette.accent)
                 Text(dayLabel(selectedDay))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 7, weight: .bold))
-                    .foregroundStyle(Color.panelMuted)
+                    .foregroundStyle(palette.muted)
             }
             .font(.system(size: 11, weight: .semibold))
             .padding(.horizontal, 8)
             .frame(height: 26)
-            .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
+            .background(palette.overlay.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain)
         .help("查看全部日期")
@@ -247,15 +218,15 @@ struct TimerPanelView: View {
                 Spacer(minLength: 2)
                 Text(formattedDuration(tracker.history.total(on: day)))
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .foregroundStyle(selected ? Color.readoutCyan : Color.panelMuted)
+                    .foregroundStyle(selected ? palette.accent : palette.muted)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(Color.panelMuted)
+                    .foregroundStyle(palette.muted)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 9)
             .frame(height: 33)
-            .background(selected ? Color.mint.opacity(0.11) : Color.white.opacity(0.045),
+            .background(selected ? palette.accent.opacity(0.11) : palette.overlay.opacity(0.045),
                         in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
         }
@@ -265,23 +236,24 @@ struct TimerPanelView: View {
     private func sourceRow(_ source: UsageSource) -> some View {
         let seconds = tracker.history.seconds(source, on: selectedDay)
         let live = selectedDay == tracker.today && tracker.status == .active(source)
+        let tint = sourceTint(source)
         return HStack(spacing: 9) {
             Image(systemName: source.symbol)
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(source.tint)
+                .foregroundStyle(tint)
                 .frame(width: 24, height: 23)
-                .background(source.tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 6))
+                .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 6))
             Text(source.name)
                 .font(.system(size: 12, weight: .medium))
                 .lineLimit(1)
             if live {
-                Circle().fill(source.tint).frame(width: 4, height: 4)
+                Circle().fill(tint).frame(width: 4, height: 4)
                     .accessibilityLabel("正在计时")
             }
             Spacer()
             Text(formattedDuration(seconds))
                 .font(.system(size: 13, weight: .medium, design: .monospaced))
-                .foregroundStyle(seconds == 0 ? Color.panelMuted : Color.panelText)
+                .foregroundStyle(seconds == 0 ? palette.muted : palette.text)
         }
         .frame(height: 30)
         .accessibilityElement(children: .combine)
@@ -300,35 +272,39 @@ struct TimerPanelView: View {
             if case .permissionRequired = tracker.status {
                 Button("打开自动化设置", action: openAutomationSettings)
                     .buttonStyle(.plain)
-                    .foregroundStyle(Color.mint)
+                    .foregroundStyle(palette.accent)
             } else {
                 Text("闲置 1 分钟后暂停")
             }
         }
         .font(.system(size: 10, weight: .medium))
-        .foregroundStyle(Color.panelMuted)
+        .foregroundStyle(palette.muted)
         .lineLimit(1)
     }
 
     private var statusDot: some View {
         let color: Color
         switch tracker.status {
-        case .active(let source): color = source.tint
+        case .active(let source): color = sourceTint(source)
         case .permissionRequired: color = .orange
-        case .waiting, .idle: color = .panelMuted.opacity(0.75)
+        case .waiting, .idle: color = palette.muted.opacity(0.75)
         }
         return Circle().fill(color).frame(width: 5, height: 5)
             .accessibilityHidden(true)
     }
 
-    private func iconButton(_ symbol: String, label: String, tint: Color = .panelMuted,
+    private func sourceTint(_ source: UsageSource) -> Color {
+        state.theme == .cyberpunk ? source.cyberpunkTint : palette.accent
+    }
+
+    private func iconButton(_ symbol: String, label: String, tint: Color? = nil,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(tint)
+                .foregroundStyle(tint ?? palette.muted)
                 .frame(width: 25, height: 25)
-                .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
+                .background(palette.overlay.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -350,21 +326,6 @@ struct TimerPanelView: View {
             ? "yyyy年M月d日 EEE" : "M月d日 EEE"
         let formatted = formatter.string(from: day.start)
         return day == tracker.today ? "今日 · \(formatted)" : formatted
-    }
-}
-
-private struct CutCornerShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let bevel: CGFloat = 7
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX + bevel, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - bevel))
-        path.addLine(to: CGPoint(x: rect.maxX - bevel, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + bevel))
-        path.closeSubpath()
-        return path
     }
 }
 
