@@ -24,23 +24,28 @@ private extension Color {
     static let readoutViolet = Color(red: 0.87, green: 0.71, blue: 1)
 }
 
-private extension UsageSource {
+extension UsageSource {
     var symbol: String {
         switch self {
         case .codex: return "terminal"
         case .vscode: return "chevron.left.forwardslash.chevron.right"
         case .antigravity: return "sparkles"
-        case .port3080, .port3081: return "network"
+        case .app: return "app"
+        case .port: return "network"
         }
     }
+}
 
+private extension UsageSource {
     var tint: Color {
         switch self {
         case .codex: return .mint
         case .vscode: return Color(red: 0.50, green: 0.74, blue: 1)
         case .antigravity: return Color(red: 0.78, green: 0.68, blue: 1)
-        case .port3080: return Color(red: 1, green: 0.77, blue: 0.50)
-        case .port3081: return Color(red: 1, green: 0.65, blue: 0.75)
+        case .port(3080): return Color(red: 1, green: 0.77, blue: 0.50)
+        case .port(3081): return Color(red: 1, green: 0.65, blue: 0.75)
+        case .app: return Color(red: 0.83, green: 0.75, blue: 1)
+        case .port: return Color(red: 0.53, green: 0.84, blue: 0.91)
         }
     }
 }
@@ -57,6 +62,7 @@ struct TimerPanelView: View {
     let toggleDetails: () -> Void
     let togglePin: () -> Void
     let openAutomationSettings: () -> Void
+    let openMonitoringSettings: () -> Void
     let onCompactHover: (Bool) -> Void
 
     private var calendar: Calendar { UsageDay.calendar }
@@ -144,6 +150,7 @@ struct TimerPanelView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 25)
                     .accessibilityHidden(true)
+                iconButton("gearshape", label: "监测设置", action: openMonitoringSettings)
                 iconButton(state.pinned ? "pin.fill" : "pin", label: state.pinned ? "取消置顶" : "置顶",
                            tint: state.pinned ? .mint : .panelMuted, action: togglePin)
                 iconButton("chevron.up", label: "收起", action: toggleDetails)
@@ -181,13 +188,15 @@ struct TimerPanelView: View {
             Rectangle().fill(Color.panelLine).frame(height: 1)
                 .padding(.bottom, 7)
 
-            VStack(spacing: 1) {
-                ForEach(UsageSource.allCases, id: \.self) { source in
-                    sourceRow(source)
+            ScrollView {
+                LazyVStack(spacing: 1) {
+                    ForEach(tracker.monitoring.sources) { source in
+                        sourceRow(source)
+                    }
                 }
             }
 
-            Spacer(minLength: 8)
+            Spacer().frame(height: 8)
             footer
         }
     }
@@ -264,6 +273,7 @@ struct TimerPanelView: View {
                 .background(source.tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 6))
             Text(source.name)
                 .font(.system(size: 12, weight: .medium))
+                .lineLimit(1)
             if live {
                 Circle().fill(source.tint).frame(width: 4, height: 4)
                     .accessibilityLabel("正在计时")

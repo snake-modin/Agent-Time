@@ -1,37 +1,108 @@
 import Foundation
 
-enum UsageSource: String, CaseIterable {
+enum UsageSource: Codable, Hashable, Identifiable {
     case codex
     case vscode
     case antigravity
-    case port3080 = "3080"
-    case port3081 = "3081"
+    case app(bundleIdentifier: String, name: String)
+    case port(Int)
+
+    static let defaults: [Self] = [.codex, .vscode, .antigravity, .port(3080), .port(3081)]
+
+    var id: String {
+        switch self {
+        case .codex: return "codex"
+        case .vscode: return "vscode"
+        case .antigravity: return "antigravity"
+        case .app(let bundleIdentifier, _): return "app:\(bundleIdentifier)"
+        case .port(let number): return String(number)
+        }
+    }
 
     var name: String {
         switch self {
         case .codex: return "Codex"
         case .vscode: return "VS Code"
         case .antigravity: return "Antigravity"
-        case .port3080, .port3081: return "端口 \(rawValue)"
+        case .app(_, let name): return name
+        case .port(let number): return "端口 \(number)"
         }
     }
 
-    static func application(_ bundleIdentifier: String) -> Self? {
-        switch bundleIdentifier {
-        case "com.openai.codex": return .codex
-        case "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders": return .vscode
-        case "com.google.antigravity": return .antigravity
-        default: return nil
+    var applicationIdentifiers: [String] {
+        switch self {
+        case .codex: return ["com.openai.codex"]
+        case .vscode: return ["com.microsoft.VSCode", "com.microsoft.VSCodeInsiders"]
+        case .antigravity: return ["com.google.antigravity"]
+        case .app(let bundleIdentifier, _): return [bundleIdentifier]
+        case .port: return []
         }
     }
 
-    static func browserURL(_ url: String) -> Self? {
+    var portNumber: Int? {
+        if case .port(let number) = self { return number }
+        return nil
+    }
+
+    static func portNumber(from input: String) -> Int? {
+        let digits = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard digits.utf8.allSatisfy({ (48...57).contains($0) }),
+              let number = Int(digits), (1...65_535).contains(number) else { return nil }
+        return number
+    }
+
+    static func browserPort(_ url: String) -> Int? {
         guard let components = URLComponents(string: url),
               let scheme = components.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
-              let host = components.host, !host.isEmpty,
-              let port = components.port else { return nil }
-        return Self(rawValue: String(port))
+              let host = components.host, !host.isEmpty else { return nil }
+        let port = components.port ?? (scheme == "https" ? 443 : 80)
+        return (1...65_535).contains(port) ? port : nil
+    }
+}
+
+struct MonitoringRules: Codable, Equatable {
+    private(set) var customSources: [UsageSource] = []
+    private(set) var disabledIDs: Set<String> = []
+
+    enum Addition: Equatable {
+        case added, enabled, alreadyEnabled
+    }
+
+    var sources: [UsageSource] { UsageSource.defaults + customSources }
+
+    var hasEnabledPorts: Bool {
+        sources.contains { $0.portNumber != nil && isEnabled($0) }
+    }
+
+    func isEnabled(_ source: UsageSource) -> Bool {
+        !disabledIDs.contains(source.id)
+    }
+
+    func source(forApplication identifier: String, browserPort: Int? = nil) -> UsageSource? {
+        let enabled = sources.filter(isEnabled)
+        if let browserPort, let portSource = enabled.first(where: { $0.portNumber == browserPort }) {
+            return portSource
+        }
+        return enabled.first { $0.applicationIdentifiers.contains(identifier) }
+    }
+
+    mutating func add(_ source: UsageSource) -> Addition {
+        if let existing = sources.first(where: {
+            $0.id == source.id || $0.applicationIdentifiers.contains(where: source.applicationIdentifiers.contains)
+        }) {
+            return disabledIDs.remove(existing.id) == nil ? .alreadyEnabled : .enabled
+        }
+        customSources.append(source)
+        return .added
+    }
+
+    mutating func setEnabled(_ enabled: Bool, for source: UsageSource) {
+        if enabled {
+            disabledIDs.remove(source.id)
+        } else {
+            disabledIDs.insert(source.id)
+        }
     }
 }
 
@@ -70,11 +141,11 @@ struct UsageHistory: Codable {
     private(set) var days: [String: [String: TimeInterval]] = [:]
 
     func seconds(_ source: UsageSource, on day: UsageDay) -> Int {
-        Int((days[day.key]?[source.rawValue] ?? 0).rounded(.down))
+        Int((days[day.key]?[source.id] ?? 0).rounded(.down))
     }
 
     func total(on day: UsageDay) -> Int {
-        UsageSource.allCases.reduce(0) { $0 + seconds($1, on: day) }
+        days[day.key]?.values.reduce(0) { $0 + Int($1.rounded(.down)) } ?? 0
     }
 
     func firstDay(through today: UsageDay, calendar: Calendar) -> UsageDay {
@@ -89,7 +160,7 @@ struct UsageHistory: Codable {
             let day = UsageDay(cursor, calendar: calendar)
             let boundary = day.offset(1, calendar: calendar).start
             let segmentEnd = boundary > cursor ? min(end, boundary) : end
-            days[day.key, default: [:]][source.rawValue, default: 0] += segmentEnd.timeIntervalSince(cursor)
+            days[day.key, default: [:]][source.id, default: 0] += segmentEnd.timeIntervalSince(cursor)
             cursor = segmentEnd
         }
     }

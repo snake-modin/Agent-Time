@@ -17,7 +17,7 @@ enum Browser: String {
     }
 
     enum Reading {
-        case tab(UsageSource?)
+        case tab(Int?)
         case permissionRequired
         case unavailable
     }
@@ -45,7 +45,7 @@ enum Browser: String {
             let error = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? 0
             if error == errAEEventNotPermitted { return .permissionRequired }
             let url = reply.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue
-            return .tab(url.flatMap(UsageSource.browserURL))
+            return .tab(url.flatMap(UsageSource.browserPort))
         } catch {
             return (error as NSError).code == Int(errAEEventNotPermitted) ? .permissionRequired : .unavailable
         }
@@ -97,12 +97,18 @@ final class ActivityTracker: ObservableObject {
     @Published private(set) var today = UsageDay(Date(), calendar: UsageDay.calendar)
     @Published private(set) var status: Status = .waiting
     @Published private(set) var storageAvailable = true
+    @Published private(set) var monitoring: MonitoringRules
 
     enum Status: Equatable {
         case active(UsageSource)
         case waiting
         case idle
         case permissionRequired(Browser)
+
+        var isTracking: Bool {
+            if case .active = self { return true }
+            return false
+        }
 
         var label: String {
             switch self {
@@ -115,6 +121,8 @@ final class ActivityTracker: ObservableObject {
     }
 
     private let file: URL
+    private let preferences: UserDefaults
+    private static let monitoringKey = "monitoringRules"
     private let browserQueue = DispatchQueue(label: "local.ai-timer.browser")
     private var previous: ActivitySample?
     private var timer: Timer?
@@ -131,7 +139,10 @@ final class ActivityTracker: ObservableObject {
     private var lastSavedTime: TimeInterval = 0
     private var unsaved = false
 
-    init() {
+    init(preferences: UserDefaults = .standard) {
+        self.preferences = preferences
+        monitoring = preferences.data(forKey: Self.monitoringKey)
+            .flatMap { try? JSONDecoder().decode(MonitoringRules.self, from: $0) } ?? MonitoringRules()
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         file = support.appendingPathComponent("AI Usage Timer/history.json", isDirectory: false)
         do {
@@ -142,6 +153,28 @@ final class ActivityTracker: ObservableObject {
                 storageAvailable = false
             }
         }
+    }
+
+    func addMonitor(_ source: UsageSource) -> MonitoringRules.Addition {
+        var updated = monitoring
+        let result = updated.add(source)
+        updateMonitoring(updated)
+        return result
+    }
+
+    func setMonitorEnabled(_ enabled: Bool, for source: UsageSource) {
+        var updated = monitoring
+        updated.setEnabled(enabled, for: source)
+        updateMonitoring(updated)
+    }
+
+    private func updateMonitoring(_ updated: MonitoringRules) {
+        guard updated != monitoring else { return }
+        if let data = try? JSONEncoder().encode(updated) {
+            preferences.set(data, forKey: Self.monitoringKey)
+        }
+        monitoring = updated
+        if timer != nil { sample() }
     }
 
     func start() {
@@ -223,15 +256,16 @@ final class ActivityTracker: ObservableObject {
             browserRequestTime = -.infinity
         }
         let idle = Self.idleTime()
-        let browser = Browser(rawValue: identifier)
+        let browser = monitoring.hasEnabledPorts ? Browser(rawValue: identifier) : nil
         if requestBrowser, idle < Self.idleLimit, let browser, let pid {
             pollBrowser(browser, processID: pid, uptime: uptime)
         }
 
-        var source = UsageSource.application(identifier)
+        var browserPort: Int?
         if browser != nil, uptime - browserReadTime < 2.5, case .tab(let port) = browserReading {
-            source = port
+            browserPort = port
         }
+        let source = monitoring.source(forApplication: identifier, browserPort: browserPort)
         let current = ActivitySample(wallTime: wallTime, uptime: uptime, idleTime: idle, source: source)
         if let recorded = previous?.usage(until: current, idleLimit: Self.idleLimit) {
             history.add(recorded.0, from: recorded.1, to: recorded.2, calendar: calendar)

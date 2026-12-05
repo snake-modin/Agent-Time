@@ -12,10 +12,13 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSWindowDelegate 
     private let tracker = ActivityTracker()
     private let state = PanelState()
     private var panel: TimerWindow!
+    private var monitoringWindow: NSWindow?
     private var statusItem: NSStatusItem!
-    private var visibilityItem: NSMenuItem!
+    private var compactVisibilityItem: NSMenuItem!
     private var pinItem: NSMenuItem!
+    private var compactDisplayEnabled = true
     private var compactSizeObservation: AnyCancellable?
+    private var trackingObservation: AnyCancellable?
     private let detailsSize = TimerPanelView.detailsSize
     private let compactIdleAlpha: CGFloat = 0.70
     private let positionKey = "panelTopRight"
@@ -26,8 +29,11 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSWindowDelegate 
         createPanel()
         createMenu()
         observeCompactSize()
+        trackingObservation = tracker.$status
+            .map(\.isTracking)
+            .removeDuplicates()
+            .sink { [weak self] isTracking in self?.updatePanelVisibility(isTracking: isTracking) }
         tracker.start()
-        showPanel()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -51,7 +57,11 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSWindowDelegate 
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        sender.orderOut(nil)
+        if state.expanded {
+            toggleDetails()
+        } else if compactDisplayEnabled {
+            toggleCompactDisplay()
+        }
         return false
     }
 
@@ -76,6 +86,7 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSWindowDelegate 
             toggleDetails: { [weak self] in self?.toggleDetails() },
             togglePin: { [weak self] in self?.togglePin() },
             openAutomationSettings: { [weak self] in self?.openAutomationSettings() },
+            openMonitoringSettings: { [weak self] in self?.openMonitoringSettings() },
             onCompactHover: { [weak self] hovered in self?.updatePanelOpacity(hovered: hovered, animated: true) }
         ))
         view.sizingOptions = []
@@ -97,13 +108,16 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSWindowDelegate 
 
         let menu = NSMenu(title: "AI 使用计时器")
         menu.delegate = self
-        visibilityItem = NSMenuItem(title: "隐藏计时器", action: #selector(toggleVisibility), keyEquivalent: "")
+        compactVisibilityItem = NSMenuItem(
+            title: "计时时显示小窗", action: #selector(toggleCompactDisplay), keyEquivalent: ""
+        )
         pinItem = NSMenuItem(title: "置顶显示", action: #selector(togglePin), keyEquivalent: "")
         for item in [
-            visibilityItem!,
+            compactVisibilityItem!,
             NSMenuItem(title: "查看每日明细", action: #selector(showDetails), keyEquivalent: ""),
             pinItem!,
             .separator(),
+            NSMenuItem(title: "监测设置…", action: #selector(openMonitoringSettings), keyEquivalent: ""),
             NSMenuItem(title: "浏览器自动化设置", action: #selector(openAutomationSettings), keyEquivalent: ""),
             .separator(),
             NSMenuItem(title: "退出 AI 使用计时器", action: #selector(quit), keyEquivalent: "q")
@@ -114,22 +128,28 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSWindowDelegate 
         statusItem.menu = menu
     }
 
-    @objc private func toggleVisibility() {
-        if panel.isVisible {
-            panel.orderOut(nil)
-        } else {
-            showPanel()
-        }
+    @objc private func toggleCompactDisplay() {
+        compactDisplayEnabled.toggle()
+        updatePanelVisibility(isTracking: tracker.status.isTracking)
     }
 
     @objc private func showDetails() {
-        if !state.expanded { toggleDetails() }
-        showPanel()
+        if state.expanded {
+            panel.orderFrontRegardless()
+        } else {
+            toggleDetails()
+        }
     }
 
-    private func showPanel() {
-        updatePanelOpacity()
-        panel.orderFrontRegardless()
+    private func updatePanelVisibility(isTracking: Bool) {
+        let shouldShow = state.expanded || (compactDisplayEnabled && isTracking)
+        guard panel.isVisible != shouldShow else { return }
+        if shouldShow {
+            updatePanelOpacity()
+            panel.orderFrontRegardless()
+        } else {
+            panel.orderOut(nil)
+        }
     }
 
     private func toggleDetails() {
@@ -149,6 +169,7 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSWindowDelegate 
         panel.invalidateShadow()
         rememberPosition()
         updatePanelOpacity()
+        updatePanelVisibility(isTracking: tracker.status.isTracking)
     }
 
     @objc private func togglePin() {
@@ -162,6 +183,27 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSWindowDelegate 
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    @objc private func openMonitoringSettings() {
+        if monitoringWindow == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 460, height: 390),
+                styleMask: [.titled, .closable], backing: .buffered, defer: false
+            )
+            window.title = "监测设置"
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = NSHostingView(rootView: MonitoringSettingsView(tracker: tracker))
+            window.center()
+            monitoringWindow = window
+        }
+        if #available(macOS 14, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        monitoringWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func quit() {
@@ -226,7 +268,7 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSWindowDelegate 
 
 extension TimerApp: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
-        visibilityItem.title = panel.isVisible ? "隐藏计时器" : "显示计时器"
+        compactVisibilityItem.state = compactDisplayEnabled ? .on : .off
         pinItem.state = state.pinned ? .on : .off
     }
 }
